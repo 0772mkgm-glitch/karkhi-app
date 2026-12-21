@@ -1,148 +1,142 @@
 name: Build APK
 on:
-  workflow_dispatch:
   push:
+    branches: [main]
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.7'
-      - name: Generate project
+      - name: Create project
         run: |
-          mkdir -p app/src/main/java/iq/karkhi/cashier
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "KarkhiCashier"
+          mkdir -p app/src/main/java/com/karkhi/cashier
+          cat > settings.gradle <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'karkhi'
           include ':app'
-          EOF
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.5.2' apply false
-          }
-          EOF
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2g
-          android.useAndroidX=false
-          EOF
-          cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
+          END
+          cat > app/build.gradle <<'END'
+          plugins { id 'com.android.application' version '8.5.2' }
           android {
-              namespace 'iq.karkhi.cashier'
+              namespace 'com.karkhi.cashier'
               compileSdk 34
               defaultConfig {
-                  applicationId 'iq.karkhi.cashier'
-                  minSdk 24
-                  targetSdk 34
+                  applicationId 'com.karkhi.cashier'
+                  minSdk 23
+                  targetSdk 30
                   versionCode 1
                   versionName '1.0'
               }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
+              lint { checkReleaseBuilds false; abortOnError false }
           }
-          EOF
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
+          END
+          cat > app/src/main/AndroidManifest.xml <<'END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.WAKE_LOCK" />
-              <application
-                  android:label="كاشير الكرخي"
-                  android:usesCleartextTraffic="true"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-                      android:windowSoftInputMode="adjustResize">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.BLUETOOTH"/>
+              <application android:label="كاشير الكرخي"
+                  android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:launchMode="singleTask"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
               </application>
           </manifest>
-          EOF
-          cat > app/src/main/java/iq/karkhi/cashier/MainActivity.java <<'EOF'
-          package iq.karkhi.cashier;
+          END
+          cat > app/src/main/java/com/karkhi/cashier/MainActivity.java <<'END'
+          package com.karkhi.cashier;
 
           import android.app.Activity;
+          import android.bluetooth.BluetoothAdapter;
+          import android.bluetooth.BluetoothDevice;
+          import android.bluetooth.BluetoothSocket;
           import android.os.Bundle;
+          import android.util.Base64;
           import android.view.WindowManager;
-          import android.webkit.PermissionRequest;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebResourceError;
-          import android.webkit.WebResourceRequest;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
+          import android.webkit.*;
+          import java.io.OutputStream;
+          import java.util.UUID;
 
           public class MainActivity extends Activity {
-              private static final String URL = "https://0772mkgm-glitch.github.io/karkhi/";
-              private WebView web;
+              static final String HOME = "https://0772mkgm-glitch.github.io/karkhi/";
+              WebView web;
 
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                   web = new WebView(this);
-                  setContentView(web);
                   WebSettings s = web.getSettings();
                   s.setJavaScriptEnabled(true);
                   s.setDomStorageEnabled(true);
-                  s.setDatabaseEnabled(true);
                   s.setMediaPlaybackRequiresUserGesture(false);
-                  s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-                  WebView.setWebContentsDebuggingEnabled(true);
-                  web.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onPermissionRequest(final PermissionRequest r) {
-                          runOnUiThread(() -> r.grant(r.getResources()));
-                      }
-                  });
+                  web.setWebChromeClient(new WebChromeClient());
                   web.setWebViewClient(new WebViewClient() {
                       @Override
-                      public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError e) {
-                          if (req.isForMainFrame()) {
-                              v.loadData("<html dir='rtl'><meta name='viewport' content='width=device-width'>"
-                                  + "<body style='font:22px sans-serif;text-align:center;padding:40px'>"
-                                  + "ما كو إنترنت<br><br><a href='" + URL + "'>إعادة المحاولة</a></body></html>",
-                                  "text/html; charset=utf-8", null);
-                          }
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          return !r.getUrl().toString().startsWith(HOME);
+                      }
+                      @Override
+                      public void onReceivedError(final WebView v, WebResourceRequest r, WebResourceError e) {
+                          if (r.isForMainFrame()) v.postDelayed(new Runnable() {
+                              public void run() { v.loadUrl(HOME); }
+                          }, 5000);
                       }
                   });
-                  web.loadUrl(URL);
+                  web.addJavascriptInterface(new Printer(), "KPrinter");
+                  setContentView(web);
+                  web.loadUrl(HOME);
               }
 
               @Override
-              public void onBackPressed() {
-                  if (web.canGoBack()) web.goBack();
-                  else super.onBackPressed();
+              public void onBackPressed() { moveTaskToBack(true); }
+
+              class Printer {
+                  @JavascriptInterface
+                  public synchronized String print(String data) {
+                      BluetoothSocket sock = null;
+                      try {
+                          BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
+                          if (a == null || !a.isEnabled()) return "شغّل البلوتوث";
+                          BluetoothDevice printer = null;
+                          for (BluetoothDevice d : a.getBondedDevices())
+                              if ("InnerPrinter".equals(d.getName())) printer = d;
+                          if (printer == null) return "ماكو InnerPrinter بالأجهزة المقترنة";
+                          sock = printer.createRfcommSocketToServiceRecord(
+                              UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"));
+                          sock.connect();
+                          byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                          OutputStream out = sock.getOutputStream();
+                          for (int i = 0; i < bytes.length; i += 1024)
+                              out.write(bytes, i, Math.min(1024, bytes.length - i));
+                          out.flush();
+                          Thread.sleep(800 + bytes.length / 12);
+                          return "";
+                      } catch (Exception e) {
+                          return "خطأ الطابعة: " + e.getMessage();
+                      } finally {
+                          try { if (sock != null) sock.close(); } catch (Exception ignored) {}
+                      }
+                  }
               }
-
-              @Override
-              protected void onResume() { super.onResume(); web.onResume(); }
-
-              @Override
-              protected void onPause() { web.onPause(); super.onPause(); }
           }
-          EOF
+          END
       - run: gradle assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: karkhi-cashier-apk
           path: app/build/outputs/apk/debug/app-debug.apk
