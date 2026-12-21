@@ -8,6 +8,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -18,6 +19,12 @@ jobs:
       - name: Create project
         run: |
           mkdir -p app/src/main/java/com/karkhi/cashier
+          R=app/src/main/res
+          mkdir -p $R/drawable-nodpi $R/mipmap-xxxhdpi $R/mipmap-anydpi-v26 $R/values
+          cp icon.png $R/drawable-nodpi/ic_fg.png
+          cp icon.png $R/mipmap-xxxhdpi/ic_launcher.png
+          echo '<resources><color name="ic_bg">#ffffff</color></resources>' > $R/values/colors.xml
+          echo '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_bg"/><foreground android:drawable="@drawable/ic_fg"/></adaptive-icon>' > $R/mipmap-anydpi-v26/ic_launcher.xml
           cat > settings.gradle <<'END'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -33,7 +40,7 @@ jobs:
                   applicationId 'com.karkhi.cashier'
                   minSdk 23
                   targetSdk 30
-                  versionCode 1
+                  versionCode 3
                   versionName '1.0'
               }
               lint { checkReleaseBuilds false; abortOnError false }
@@ -43,7 +50,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.BLUETOOTH"/>
-              <application android:label="كاشير الكرخي"
+              <application android:label="karkhi" android:icon="@mipmap/ic_launcher"
                   android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:launchMode="singleTask"
