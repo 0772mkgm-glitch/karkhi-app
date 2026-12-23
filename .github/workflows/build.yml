@@ -40,8 +40,8 @@ jobs:
                   applicationId 'com.karkhi.cashier2'
                   minSdk 23
                   targetSdk 30
-                  versionCode 6
-                  versionName '1.1'
+                  versionCode 8
+                  versionName '1.3'
               }
               lint { checkReleaseBuilds false; abortOnError false }
           }
@@ -107,6 +107,8 @@ jobs:
                           super.onWindowVisibilityChanged(View.VISIBLE);
                       }
                   };
+                  if (Build.VERSION.SDK_INT >= 26)
+                      web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
                   WebSettings s = web.getSettings();
                   s.setJavaScriptEnabled(true);
                   s.setDomStorageEnabled(true);
@@ -144,7 +146,8 @@ jobs:
 
               class Alerts {
                   @JavascriptInterface
-                  public void ring(String text) { KeepService.alert(MainActivity.this, text); }
+                  public void ring(String text) { KeepService.alert(MainActivity.this, text,
+                      getSharedPreferences("watch", MODE_PRIVATE).getString("kind", "")); }
                   @JavascriptInterface
                   public void watch(String url, String kind) {
                       getSharedPreferences("watch", MODE_PRIVATE).edit()
@@ -189,7 +192,6 @@ jobs:
           import android.content.SharedPreferences;
           import java.util.concurrent.*;
           import java.util.*;
-          import java.text.SimpleDateFormat;
           import java.net.URL;
           import java.net.HttpURLConnection;
           import java.io.*;
@@ -197,8 +199,9 @@ jobs:
           import android.content.Context;
           import android.content.Intent;
           import android.media.AudioAttributes;
-          import android.media.RingtoneManager;
-          import android.net.Uri;
+          import android.media.AudioFormat;
+          import android.media.AudioManager;
+          import android.media.AudioTrack;
           import android.net.wifi.WifiManager;
           import android.os.Build;
           import android.os.IBinder;
@@ -208,53 +211,79 @@ jobs:
               ScheduledExecutorService poll;
               PowerManager.WakeLock cpu;
               WifiManager.WifiLock wifi;
-              int rang = 0;
-              static final long[] BUZZ = {0, 500, 200, 500, 200, 500};
+                  static final long[] BUZZ = {0, 500, 200, 500, 200, 500};
 
-              static Uri sound() { return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION); }
-              static AudioAttributes loud() {
-                  return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build();
+              static AudioTrack siren;
+
+              static synchronized void siren(Context c, String kind) {
+                  try {
+                      AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+                      try {
+                          am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
+                      } catch (Exception ignored) {}
+                      if (siren != null) siren.release();
+                      int rate = 44100;
+                      short[] wave = new short[rate * 6];
+                      double phase = 0;
+                      for (int i = 0; i < wave.length; i++) {
+                          double freq;
+                          boolean on = true;
+                          if ("take".equals(kind)) {
+                              int step = rate * 7 / 10;
+                              freq = 900 + 1900.0 * (i % step) / step;
+                          } else {
+                              double t = (i % rate) / (double) rate;
+                              freq = 2700;
+                              on = t < 0.6 && t % 0.2 < 0.12;
+                          }
+                          phase += freq / rate;
+                          wave[i] = (short) (!on ? 0 : phase % 1 < 0.5 ? 32767 : -32767);
+                      }
+                  siren = new AudioTrack(
+                          new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+                          new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                              .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                          wave.length * 2, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                      siren.write(wave, 0, wave.length);
+                      siren.play();
+                  } catch (Exception ignored) {}
               }
 
               static void channels(Context c) {
                   if (Build.VERSION.SDK_INT < 26) return;
                   NotificationManager m = c.getSystemService(NotificationManager.class);
-                  m.createNotificationChannel(new NotificationChannel("keep", "التطبيق شغال", NotificationManager.IMPORTANCE_LOW));
+                  m.createNotificationChannel(new NotificationChannel("keep", "التطبيق شغال", NotificationManager.IMPORTANCE_MIN));
                   NotificationChannel o = new NotificationChannel("orders", "الطلبات الجديدة", NotificationManager.IMPORTANCE_HIGH);
-                  o.setSound(sound(), loud());
+                  o.setSound(null, null);
                   o.enableVibration(true);
                   o.setVibrationPattern(BUZZ);
                   m.createNotificationChannel(o);
               }
 
-              static Notification.Builder base(Context c, String channel, String text) {
+              static Notification.Builder base(Context c, String channel, String title, String text) {
                   Notification.Builder b = Build.VERSION.SDK_INT >= 26
                       ? new Notification.Builder(c, channel) : new Notification.Builder(c);
                   PendingIntent open = PendingIntent.getActivity(c, 0,
                       new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
                   return b.setSmallIcon(android.R.drawable.ic_dialog_info)
-                      .setContentTitle("مطعم الكرخي").setContentText(text).setContentIntent(open);
+                      .setContentTitle(title).setContentText(text).setContentIntent(open);
               }
 
-              static void alert(Context c, String text) {
-                  Notification.Builder b = base(c, "orders", text).setAutoCancel(true);
+              static void alert(Context c, String title, String kind) {
+                  Notification.Builder b = base(c, "orders", title, "مطعم الكرخي").setAutoCancel(true);
                   if (Build.VERSION.SDK_INT < 26)
-                      b.setSound(sound(), loud()).setVibrate(BUZZ).setPriority(Notification.PRIORITY_HIGH);
+                      b.setVibrate(BUZZ).setPriority(Notification.PRIORITY_HIGH);
                   NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-                  m.notify((int) (System.currentTimeMillis() % 1000000) + 10, b.build());
-              }
-
-              void status(String text) {
-                  String full = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " | " + text;
-                  NotificationManager m = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                  m.notify(1, base(this, "keep", full).setOngoing(true).setOnlyAlertOnce(true)
-                      .setStyle(new Notification.BigTextStyle().bigText(full)).build());
+                  m.cancel(2);
+                  m.notify(2, b.build());
+                  siren(c, kind);
               }
 
               @Override
               public int onStartCommand(Intent i, int flags, int id) {
                   channels(this);
-                  startForeground(1, base(this, "keep", "ينتظر الطلبات").setOngoing(true).build());
+                  startForeground(1, base(this, "keep", "مطعم الكرخي", "شغال").setOngoing(true).build());
                   if (cpu == null) {
                       cpu = ((PowerManager) getSystemService(POWER_SERVICE))
                           .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "karkhi:keep");
@@ -266,12 +295,7 @@ jobs:
                   if (poll == null) {
                       poll = Executors.newSingleThreadScheduledExecutor();
                       poll.scheduleWithFixedDelay(new Runnable() {
-                          public void run() {
-                              try { check(); } catch (Throwable e) {
-                                  status("خطأ: " + e.getClass().getSimpleName() + " "
-                                      + String.valueOf(e.getMessage()).replaceAll("https?://\\S+", ""));
-                              }
-                          }
+                          public void run() { try { check(); } catch (Throwable ignored) {} }
                       }, 2, 5, TimeUnit.SECONDS);
                   }
                   return START_STICKY;
@@ -280,7 +304,7 @@ jobs:
               void check() throws Exception {
                   SharedPreferences p = getSharedPreferences("watch", MODE_PRIVATE);
                   String url = p.getString("url", ""), kind = p.getString("kind", "");
-                  if (url.isEmpty()) { status("الصفحة ما دزت رابط الطلبات"); return; }
+                  if (url.isEmpty()) return;
                   long from = System.currentTimeMillis() - 3600000L;
                   HttpURLConnection c = (HttpURLConnection) new URL(
                       url + "?orderBy=%22%24key%22&startAt=%22" + from + "%22").openConnection();
@@ -297,18 +321,20 @@ jobs:
                   boolean first = !(url + kind).equals(p.getString("primed", ""));
                   Set<String> seen = new HashSet<>(p.getStringSet("seen", new HashSet<String>()));
                   Set<String> now = new HashSet<>();
+                  String newest = "", name = "";
                   for (Iterator<String> it = all.keys(); it.hasNext(); ) {
                       String key = it.next();
                       JSONObject o = all.optJSONObject(key);
                       if (o == null || !kind.equals(o.optString("k"))) continue;
                       now.add(key);
-                      if (!first && !seen.contains(key) && !o.optBoolean("abT")) {
-                          alert(this, "وصل طلب جديد");
-                          rang++;
+                      if (!first && !seen.contains(key) && !o.optBoolean("abT") && key.compareTo(newest) > 0) {
+                          newest = key;
+                          name = o.optString("nm").trim();
+                          if (name.isEmpty()) name = o.optString("r").trim();
                       }
                   }
                   p.edit().putStringSet("seen", now).putString("primed", url + kind).apply();
-                  status("يفحص " + kind + " | الكل " + all.length() + " | يخصك " + now.size() + " | تنبيهات " + rang);
+                  if (!newest.isEmpty()) alert(this, name.isEmpty() ? "طلب جديد" : "طلب جديد: " + name, kind);
               }
 
               @Override
