@@ -37,10 +37,10 @@ jobs:
               namespace 'com.karkhi.cashier'
               compileSdk 34
               defaultConfig {
-                  applicationId 'com.karkhi.cashier'
+                  applicationId 'com.karkhi.cashier2'
                   minSdk 23
                   targetSdk 30
-                  versionCode 3
+                  versionCode 4
                   versionName '1.0'
               }
               lint { checkReleaseBuilds false; abortOnError false }
@@ -50,7 +50,11 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.BLUETOOTH"/>
-              <application android:label="karkhi" android:icon="@mipmap/ic_launcher"
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+              <application android:label="karkhi 2" android:icon="@mipmap/ic_launcher"
                   android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true"
                       android:launchMode="singleTask"
@@ -61,6 +65,7 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
+                  <service android:name=".KeepService" android:exported="false" android:stopWithTask="true"/>
               </application>
           </manifest>
           END
@@ -72,6 +77,12 @@ jobs:
           import android.bluetooth.BluetoothDevice;
           import android.bluetooth.BluetoothSocket;
           import android.os.Bundle;
+          import android.view.View;
+          import android.provider.Settings;
+          import android.os.PowerManager;
+          import android.os.Build;
+          import android.net.Uri;
+          import android.content.Intent;
           import android.util.Base64;
           import android.view.WindowManager;
           import android.webkit.*;
@@ -86,7 +97,16 @@ jobs:
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  web = new WebView(this);
+                  KeepService.channels(this);
+                  Intent keep = new Intent(this, KeepService.class);
+                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(keep); else startService(keep);
+                  askBattery();
+                  web = new WebView(this) {
+                      @Override
+                      protected void onWindowVisibilityChanged(int visibility) {
+                          super.onWindowVisibilityChanged(View.VISIBLE);
+                      }
+                  };
                   WebSettings s = web.getSettings();
                   s.setJavaScriptEnabled(true);
                   s.setDomStorageEnabled(true);
@@ -105,12 +125,27 @@ jobs:
                       }
                   });
                   web.addJavascriptInterface(new Printer(), "KPrinter");
+                  web.addJavascriptInterface(new Alerts(), "KApp");
                   setContentView(web);
                   web.loadUrl(HOME);
               }
 
               @Override
               public void onBackPressed() { moveTaskToBack(true); }
+
+              void askBattery() {
+                  try {
+                      PowerManager p = (PowerManager) getSystemService(POWER_SERVICE);
+                      if (!p.isIgnoringBatteryOptimizations(getPackageName()))
+                          startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                              Uri.parse("package:" + getPackageName())));
+                  } catch (Exception ignored) {}
+              }
+
+              class Alerts {
+                  @JavascriptInterface
+                  public void ring(String text) { KeepService.alert(MainActivity.this, text); }
+              }
 
               class Printer {
                   @JavascriptInterface
@@ -140,6 +175,84 @@ jobs:
                       }
                   }
               }
+          }
+          END
+          cat > app/src/main/java/com/karkhi/cashier/KeepService.java <<'END'
+          package com.karkhi.cashier;
+
+          import android.app.*;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.media.AudioAttributes;
+          import android.media.RingtoneManager;
+          import android.net.Uri;
+          import android.net.wifi.WifiManager;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+
+          public class KeepService extends Service {
+              PowerManager.WakeLock cpu;
+              WifiManager.WifiLock wifi;
+              static final long[] BUZZ = {0, 500, 200, 500, 200, 500};
+
+              static Uri sound() { return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION); }
+              static AudioAttributes loud() {
+                  return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build();
+              }
+
+              static void channels(Context c) {
+                  if (Build.VERSION.SDK_INT < 26) return;
+                  NotificationManager m = c.getSystemService(NotificationManager.class);
+                  m.createNotificationChannel(new NotificationChannel("keep", "التطبيق شغال", NotificationManager.IMPORTANCE_LOW));
+                  NotificationChannel o = new NotificationChannel("orders", "الطلبات الجديدة", NotificationManager.IMPORTANCE_HIGH);
+                  o.setSound(sound(), loud());
+                  o.enableVibration(true);
+                  o.setVibrationPattern(BUZZ);
+                  m.createNotificationChannel(o);
+              }
+
+              static Notification.Builder base(Context c, String channel, String text) {
+                  Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                      ? new Notification.Builder(c, channel) : new Notification.Builder(c);
+                  PendingIntent open = PendingIntent.getActivity(c, 0,
+                      new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+                  return b.setSmallIcon(android.R.drawable.ic_dialog_info)
+                      .setContentTitle("مطعم الكرخي").setContentText(text).setContentIntent(open);
+              }
+
+              static void alert(Context c, String text) {
+                  Notification.Builder b = base(c, "orders", text).setAutoCancel(true);
+                  if (Build.VERSION.SDK_INT < 26)
+                      b.setSound(sound(), loud()).setVibrate(BUZZ).setPriority(Notification.PRIORITY_HIGH);
+                  NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                  m.notify(2, b.build());
+              }
+
+              @Override
+              public int onStartCommand(Intent i, int flags, int id) {
+                  channels(this);
+                  startForeground(1, base(this, "keep", "ينتظر الطلبات").setOngoing(true).build());
+                  if (cpu == null) {
+                      cpu = ((PowerManager) getSystemService(POWER_SERVICE))
+                          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "karkhi:keep");
+                      cpu.acquire();
+                      wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
+                          .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "karkhi:wifi");
+                      wifi.acquire();
+                  }
+                  return START_NOT_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (cpu != null && cpu.isHeld()) cpu.release();
+                  if (wifi != null && wifi.isHeld()) wifi.release();
+                  super.onDestroy();
+              }
+
+              @Override
+              public IBinder onBind(Intent i) { return null; }
           }
           END
       - run: gradle assembleDebug --no-daemon
