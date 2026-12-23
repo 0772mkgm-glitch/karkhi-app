@@ -40,8 +40,8 @@ jobs:
                   applicationId 'com.karkhi.cashier2'
                   minSdk 23
                   targetSdk 30
-                  versionCode 5
-                  versionName '1.0'
+                  versionCode 6
+                  versionName '1.1'
               }
               lint { checkReleaseBuilds false; abortOnError false }
           }
@@ -189,6 +189,7 @@ jobs:
           import android.content.SharedPreferences;
           import java.util.concurrent.*;
           import java.util.*;
+          import java.text.SimpleDateFormat;
           import java.net.URL;
           import java.net.HttpURLConnection;
           import java.io.*;
@@ -207,6 +208,7 @@ jobs:
               ScheduledExecutorService poll;
               PowerManager.WakeLock cpu;
               WifiManager.WifiLock wifi;
+              int rang = 0;
               static final long[] BUZZ = {0, 500, 200, 500, 200, 500};
 
               static Uri sound() { return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION); }
@@ -242,6 +244,13 @@ jobs:
                   m.notify((int) (System.currentTimeMillis() % 1000000) + 10, b.build());
               }
 
+              void status(String text) {
+                  String full = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " | " + text;
+                  NotificationManager m = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  m.notify(1, base(this, "keep", full).setOngoing(true).setOnlyAlertOnce(true)
+                      .setStyle(new Notification.BigTextStyle().bigText(full)).build());
+              }
+
               @Override
               public int onStartCommand(Intent i, int flags, int id) {
                   channels(this);
@@ -257,7 +266,12 @@ jobs:
                   if (poll == null) {
                       poll = Executors.newSingleThreadScheduledExecutor();
                       poll.scheduleWithFixedDelay(new Runnable() {
-                          public void run() { try { check(); } catch (Throwable ignored) {} }
+                          public void run() {
+                              try { check(); } catch (Throwable e) {
+                                  status("خطأ: " + e.getClass().getSimpleName() + " "
+                                      + String.valueOf(e.getMessage()).replaceAll("https?://\\S+", ""));
+                              }
+                          }
                       }, 2, 5, TimeUnit.SECONDS);
                   }
                   return START_STICKY;
@@ -266,7 +280,7 @@ jobs:
               void check() throws Exception {
                   SharedPreferences p = getSharedPreferences("watch", MODE_PRIVATE);
                   String url = p.getString("url", ""), kind = p.getString("kind", "");
-                  if (url.isEmpty()) return;
+                  if (url.isEmpty()) { status("الصفحة ما دزت رابط الطلبات"); return; }
                   long from = System.currentTimeMillis() - 3600000L;
                   HttpURLConnection c = (HttpURLConnection) new URL(
                       url + "?orderBy=%22%24key%22&startAt=%22" + from + "%22").openConnection();
@@ -288,10 +302,13 @@ jobs:
                       JSONObject o = all.optJSONObject(key);
                       if (o == null || !kind.equals(o.optString("k"))) continue;
                       now.add(key);
-                      if (!first && !seen.contains(key) && !o.optBoolean("abT"))
+                      if (!first && !seen.contains(key) && !o.optBoolean("abT")) {
                           alert(this, "وصل طلب جديد");
+                          rang++;
+                      }
                   }
                   p.edit().putStringSet("seen", now).putString("primed", url + kind).apply();
+                  status("يفحص " + kind + " | الكل " + all.length() + " | يخصك " + now.size() + " | تنبيهات " + rang);
               }
 
               @Override
